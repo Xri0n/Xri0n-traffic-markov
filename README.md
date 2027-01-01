@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/banner.svg" alt="Xri0n: Traffic Prediction Using a Markov Chain" width="100%"></p>
 
-**Markov Mini-Project, Option A** · Abdelrhman Elhawarry ·
+**Markov Mini-Project** · Abdelrhman Elhawarry ·
 
 `01` [Model](#01--model) · `02` [Manual calculation](#02--manual-calculation) · `03` [Algorithm](#03--algorithm) · `04` [Code](#04--code) · `05` [Results](#05--results) · `06` [Interpretation](#06--interpretation)
 
