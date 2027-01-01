@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Xri0n — Traffic Prediction Using a Markov Chain</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+ :root{--bg:#0A0A0C;--surface:#181821;--line:#3C3C4C;--red:#FF2E3E;--accent:#3DD6FF;--green:#39FF88;--text:#F8F8FB;--muted:#C4C4D2;
+  --sans:"Space Grotesk",system-ui,sans-serif;--mono:"JetBrains Mono",Consolas,monospace;
+  --cut:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px))}
+ *{box-sizing:border-box;margin:0;padding:0}
+ body{background:var(--bg);color:var(--text);font-family:var(--sans);line-height:1.5;padding:16px clamp(14px,3vw,36px) 30px;display:flex;flex-direction:column;gap:16px}
+ header{display:flex;justify-content:space-between;align-items:end;gap:16px;flex-wrap:wrap}
+ .logo{display:flex;align-items:center;gap:12px;font:600 24px/1.15 var(--mono)}
+ .logo b{color:var(--red)}.logo svg{width:46px;height:46px}
+ .logo small{display:block;font:400 10px var(--mono);color:var(--muted)}
+ .kicker{font:12px var(--mono);color:var(--red);text-align:right}
+ h1{font-size:28px;line-height:1.3}
+ .panel{background:var(--surface);border:1px solid var(--line);padding:16px 20px;min-width:0}
+ .panel h2{font:600 12px var(--mono);color:var(--muted);margin-bottom:8px}
+ .stage{padding:0;border-top:3px solid var(--red);background:var(--bg)}
+ #view{height:52vh;min-height:360px;position:relative}
+ #view svg{width:100%;height:100%;display:block}
+ #badge{position:absolute;top:12px;left:12px;background:var(--red);font:600 12px var(--mono);padding:7px 16px;clip-path:var(--cut)}
+ #state{position:absolute;top:8px;right:18px;font-size:32px;font-weight:700;text-align:right}
+ #state small{display:block;font:400 11px var(--mono);color:var(--muted)}
+ .controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+ select{font:500 14px var(--sans);background:var(--bg);color:var(--text);border:1px solid var(--line);padding:9px 12px;min-width:220px}
+ button{font:600 14px var(--sans);color:var(--text);background:var(--red);border:0;padding:10px 26px;cursor:pointer;min-width:100px;
+  clip-path:polygon(0 0,calc(100% - 11px) 0,100% 11px,100% 100%,11px 100%,0 calc(100% - 11px))}
+ button:hover{filter:brightness(1.15)}
+ select:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+ input[type=range]{flex:1;min-width:180px;accent-color:var(--red)}
+ #clock{font:600 20px var(--mono);color:var(--accent);min-width:52px}
+ #truth{margin-top:10px;display:flex;gap:28px;flex-wrap:wrap;font:600 14px var(--mono)}
+ .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+ @media(max-width:800px){.two{grid-template-columns:1fr}}
+ #chart,#roads{width:100%;height:190px;display:block}
+ .edge{fill:none;stroke-width:2;stroke-dasharray:7 7;animation:flow 1.2s linear infinite}
+ @keyframes flow{to{stroke-dashoffset:-14}}
+ @media(prefers-reduced-motion:reduce){.edge{animation:none}}
+</style>
+</head>
+<body>
+<header>
+ <div class="logo"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="31" fill="none" stroke="#F2F2F4" stroke-width="8"/><path d="M50 3V28M50 72V97M3 50H28M72 50H97" stroke="#FF2E3E" stroke-width="7"/><path d="M50 40 60 50 50 60 40 50Z" fill="#FF2E3E"/></svg>
+  <span>Xri<b>0</b>n<small>Markov chain · traffic</small></span></div>
+ <div><div class="kicker">// forecast</div><h1>Traffic Prediction Using a Markov Chain</h1></div>
+</header>
+<section class="panel stage">
+ <div id="view"><div id="badge">SIMULATION · SYNTHETIC INPUTS</div><div id="state"></div>
+  <svg id="graph" viewBox="0 0 900 520" preserveAspectRatio="xMidYMid meet"></svg></div>
+</section>
+<section class="panel">
+ <div class="controls">
+  <select id="start" aria-label="Starting state"><option value="0">01 · Start: Light</option><option value="1">02 · Start: Moderate</option><option value="2">03 · Start: Heavy</option></select>
+  <button id="play">Play</button>
+  <input id="time" type="range" min="0" max="20" value="0" step="1" aria-label="Hour">
+  <span id="clock"></span>
+ </div>
+ <div id="truth"></div>
+</section>
+<div class="two">
+ <section class="panel"><h2>PROBABILITY OVER TIME</h2><svg id="chart" viewBox="0 0 600 190" preserveAspectRatio="none"></svg></section>
+ <section class="panel"><h2>100 ROADS AT THIS HOUR</h2><svg id="roads" viewBox="0 0 600 190"></svg></section>
+</div>
+<script>
+const STATES = ["Light", "Moderate", "Heavy"];
+const COLORS = ["#39FF88", "#3DD6FF", "#FF2E3E"];
+const T = [[0.70, 0.20, 0.10], [0.30, 0.50, 0.20], [0.10, 0.30, 0.60]];
+const HOURS = 20, R = 62, POS = [[450, 130], [220, 390], [680, 390]];
+const $ = id => document.getElementById(id);
+let history = [], timer = null;
+
+const step = p => STATES.map((_, j) => p.reduce((sum, v, i) => sum + v * T[i][j], 0));
+
+function forward(start) {
+  const out = [STATES.map((_, i) => i === start ? 1 : 0)];
+  for (let t = 0; t < HOURS; t++) out.push(step(out[t]));
+  return out;
+}
+
+const toward = (a, b, d) => {
+  const n = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return [a[0] + (b[0] - a[0]) / n * d, a[1] + (b[1] - a[1]) / n * d];
+};
+
+function drawGraph(p) {
+  let s = "<defs>" + COLORS.map((c, i) => `<marker id="a${i}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="${c}"/></marker>`).join("") + "</defs>";
+  const label = (x, y, i, v) => `<rect x="${x - 23}" y="${y - 12}" width="46" height="24" fill="#0A0A0C" stroke="${COLORS[i]}"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-size="13" fill="#F8F8FB" font-family="Consolas,monospace">${v.toFixed(2)}</text>`;
+  const edge = (d, i) => `<path class="edge" d="${d}" stroke="${COLORS[i]}" marker-end="url(#a${i})"/>`;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    if (i === j) continue;
+    const a = POS[i], b = POS[j], n = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const c = [(a[0] + b[0]) / 2 + (b[1] - a[1]) / n * 64, (a[1] + b[1]) / 2 - (b[0] - a[0]) / n * 64];
+    const from = toward(a, c, R), to = toward(b, c, R + 3);
+    s += edge(`M${from}Q${c} ${to}`, i);
+    s += label(.25 * from[0] + .5 * c[0] + .25 * to[0], .25 * from[1] + .5 * c[1] + .25 * to[1], i, T[i][j]);
+  }
+  POS.forEach(([x, y], i) => {
+    const angle = Math.atan2(y - 303, x - 450);
+    const at = (a, r) => [x + Math.cos(a) * r, y + Math.sin(a) * r];
+    s += edge(`M${at(angle - .45, R)}C${at(angle - .6, R + 80)} ${at(angle + .6, R + 80)} ${at(angle + .45, R + 3)}`, i);
+    s += label(...at(angle, R + 60), i, T[i][i]);
+    s += `<circle cx="${x}" cy="${y}" r="${R}" fill="#181821" stroke="${COLORS[i]}" stroke-width="3"/>`;
+    s += `<circle cx="${x}" cy="${y}" r="${R * Math.sqrt(p[i])}" fill="${COLORS[i]}" opacity=".22"/>`;
+    s += `<text x="${x}" y="${y - 8}" text-anchor="middle" font-size="15" font-weight="700" fill="${COLORS[i]}">${STATES[i]}</text>`;
+    s += `<text x="${x}" y="${y + 22}" text-anchor="middle" font-size="24" font-weight="700" fill="#F8F8FB" font-family="Consolas,monospace">${(p[i] * 100).toFixed(1)}%</text>`;
+  });
+  $("graph").innerHTML = s;
+}
+
+function drawChart(now) {
+  const x = t => 34 + t / HOURS * 556, y = v => 166 - v * 150;
+  let s = "";
+  for (const v of [0, .5, 1]) s += `<path d="M34 ${y(v)}H590" stroke="#3C3C4C" vector-effect="non-scaling-stroke"/><text x="0" y="${y(v) + 4}" font-size="11" fill="#C4C4D2">${v.toFixed(1)}</text>`;
+  for (let t = 0; t <= HOURS; t += 5) s += `<text x="${x(t)}" y="186" font-size="11" fill="#C4C4D2" text-anchor="middle">${t}</text>`;
+  COLORS.forEach((c, j) => s += `<polyline fill="none" stroke="${c}" stroke-width="2" vector-effect="non-scaling-stroke" points="${history.map((p, t) => x(t) + "," + y(p[j])).join(" ")}"/>`);
+  s += `<path d="M${x(now)} 10V166" stroke="#F8F8FB" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  $("chart").innerHTML = s;
+}
+
+function drawRoads(p) {
+  const count = p.map(v => Math.floor(v * 100 + 1e-9));
+  const order = [0, 1, 2].sort((a, b) => (p[b] * 100 - count[b]) - (p[a] * 100 - count[a]));
+  for (let k = 0; count[0] + count[1] + count[2] < 100; k++) count[order[k]]++;
+  const cells = count.flatMap((n, i) => Array(n).fill(i));
+  let s = cells.map((i, k) => `<rect x="${4 + (k % 20) * 30}" y="${4 + Math.floor(k / 20) * 30}" width="24" height="24" fill="${COLORS[i]}"/>`).join("");
+  s += count.map((n, i) => `<text x="${4 + i * 200}" y="178" font-size="15" font-family="Consolas,monospace" fill="${COLORS[i]}">${STATES[i]}: ${n}</text>`).join("");
+  $("roads").innerHTML = s;
+}
+
+function render() {
+  const t = +$("time").value, p = history[t], best = p.indexOf(Math.max(...p));
+  $("clock").textContent = t + " h";
+  $("state").innerHTML = `<small>MOST LIKELY</small>${STATES[best].toUpperCase()}`;
+  $("state").style.color = COLORS[best];
+  $("truth").innerHTML = `<span>START: ${STATES[+$("start").value].toUpperCase()}</span>` +
+    p.map((v, i) => `<span style="color:${COLORS[i]}">P(${STATES[i].toUpperCase()}) = ${v.toFixed(4)}</span>`).join("");
+  drawGraph(p);
+  drawChart(t);
+  drawRoads(p);
+}
+
+function stop() {
+  clearInterval(timer);
+  timer = null;
+  $("play").textContent = "Play";
+}
+
+$("play").onclick = () => {
+  if (timer) return stop();
+  if (+$("time").value === HOURS) $("time").value = 0;
+  $("play").textContent = "Pause";
+  render();
+  timer = setInterval(() => {
+    $("time").value = +$("time").value + 1;
+    render();
+    if (+$("time").value === HOURS) stop();
+  }, 700);
+};
+$("time").oninput = () => { stop(); render(); };
+$("start").onchange = () => { stop(); history = forward(+$("start").value); $("time").value = 0; render(); };
+
+const query = new URLSearchParams(location.search);
+$("start").value = query.get("s") || 0;
+history = forward(+$("start").value);
+$("time").value = query.get("h") || 0;
+render();
+</script>
+</body>
+</html>
